@@ -126,14 +126,14 @@ export const cleanBox = (box: unknown): Box | null => (isBoxes([box]) ? (box as 
  */
 export async function shownInPage(target: FrameTarget, form: number, sameSite = false): Promise<Approved | null> {
   const approved = cleanApproved(await sendToFrame(target, { type: "db:approve", form, measure: true, ...(sameSite ? { sameSite } : {}) }))
-  return approved?.boxes && (await boxesInTop(target, approved.boxes, sameSite ? LOGIN_FRAME : {})) ? { ...approved, ...(sameSite ? { sameSite } : {}) } : null
+  return approved?.boxes && (await boxesInTop(target, approved.boxes, sameSite ? LOGIN_FRAME : ANY_FRAME)) ? { ...approved, ...(sameSite ? { sameSite } : {}) } : null
 }
 
 /** Whether the fields `approved` fixed still all show, through every frame above (measured as shownInPage did). */
 export async function stillShown(target: FrameTarget, approved: Approved): Promise<boolean> {
   const sameSite = approved.sameSite === true
   const boxes = (await sendToFrame<FrameBoxes>(target, { type: "db:approved", approval: approved.approval, ...(sameSite ? { sameSite } : {}) }))?.boxes
-  return isBoxes(boxes) && !!(await boxesInTop(target, boxes, sameSite ? LOGIN_FRAME : {}))
+  return isBoxes(boxes) && !!(await boxesInTop(target, boxes, sameSite ? LOGIN_FRAME : ANY_FRAME))
 }
 
 /**
@@ -156,9 +156,11 @@ export function cleanApproved(reply: unknown): Approved | null {
  * `track`, a fresh visibility reading too; with `unsandboxed`, refusing an
  * element with a `sandbox` attribute) and passes the boxes up in its own
  * coordinates. A frame that can't answer, such as an
- * ancestor without the content script, means no.
+ * ancestor without the content script, means no. `how` is required: every
+ * caller says which checks its frames get (LOGIN_FRAME, LOGIN_FRAME_PLACE or
+ * ANY_FRAME), so none can drop the sandbox and visibility checks by omission.
  */
-export async function boxesInTop(target: FrameTarget, first: Box[], how: { track?: boolean; unsandboxed?: boolean; place?: boolean } = {}): Promise<Box[] | null> {
+export async function boxesInTop(target: FrameTarget, first: Box[], how: FramePolicy): Promise<Box[] | null> {
   const chain = await frameChain(target)
   if (!chain) return null
   let boxes: Box[] | undefined = first
@@ -225,14 +227,22 @@ export async function sameSiteTop(target: FrameTarget): Promise<FrameTarget | nu
 }
 
 /** How a login frame's boxes go up to the top page: no sandboxed frame on the way, and each frame element unobscured. */
-export const LOGIN_FRAME = { track: true, unsandboxed: true } as const
+/** What boxesInTop checks of each frame element on the way up (see there). */
+export interface FramePolicy {
+  readonly track?: boolean
+  readonly unsandboxed?: boolean
+  readonly place?: boolean
+}
+export const LOGIN_FRAME = { track: true, unsandboxed: true } as const satisfies FramePolicy
 /**
  * The same, for where a field shows (the menu's place, a pill's): no
  * visibility reading, and Deadbolt's own surface in the top page isn't taken
  * for something over the field (it may be the list the field is moving
  * under, or the one for the field before). A pick checks again with LOGIN_FRAME.
  */
-export const LOGIN_FRAME_PLACE = { unsandboxed: true, place: true } as const
+export const LOGIN_FRAME_PLACE = { unsandboxed: true, place: true } as const satisfies FramePolicy
+/** Only that the boxes show through each frame element, nothing more: shownInPage's checks without `sameSite`. */
+export const ANY_FRAME = {} as const satisfies FramePolicy
 
 export function newToken(): string {
   return toHex(crypto.getRandomValues(new Uint8Array(16)))
