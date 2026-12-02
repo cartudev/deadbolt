@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { approveForms, fillCheck, fillForm, offScreen, takeApproved, type FormsState } from "../src/content/formfill"
-import { scanForms } from "../src/content/forms"
+import { formFieldInPlace, scanForms } from "../src/content/forms"
 
 // happy-dom does no layout: each element sits where its data-y says on a
 // page 800 px tall in view, scrolled by "scrolled"; data-x, data-w and data-h
@@ -187,5 +187,38 @@ describe("an identity pick on a tall checkout", () => {
     } finally {
       document.elementFromPoint = one
     }
+  })
+})
+
+describe("fields in a shadow root under the page's form", () => {
+  // A checkout whose fields a web component renders in its shadow root,
+  // inside the page's own <form>: scanned as that form's (formOf crosses the
+  // shadow boundary), so they must still read as in place when the pick fills.
+  function shadowCheckout(): HTMLFormElement {
+    document.body.innerHTML = `<form id="pay"><div id="widget"></div></form>`
+    const root = document.getElementById("widget")!.attachShadow({ mode: "open" })
+    root.innerHTML = `<input id="cardnumber" autocomplete="cc-number" data-y="100"><input id="cardname" autocomplete="cc-name" data-y="150"><input id="first" autocomplete="given-name" data-y="200"><input id="zip" autocomplete="postal-code" data-y="250">`
+    return document.getElementById("pay") as HTMLFormElement
+  }
+
+  test("a card or identity field there is in place, and fills", async () => {
+    const form = shadowCheckout()
+    const fields = scanForms()
+    expect(fields.map((f) => f.role).sort()).toEqual(["cc-name", "cc-number", "given-name", "postal-code"])
+    for (const f of fields) {
+      expect(f.form).toBe(form)
+      expect(formFieldInPlace(f)).toBe(true)
+    }
+    const card = fields.filter((f) => f.kind === "card")
+    expect((await fillForm(card, { number: "4242424242424242", cardholder: "Alex Mercer" }, () => true)).filled.sort()).toEqual(["cc-name", "cc-number"])
+    const identity = fields.filter((f) => f.kind === "identity")
+    expect((await fillForm(identity, { "given-name": "Alex", "postal-code": "11201" }, () => true)).filled.sort()).toEqual(["given-name", "postal-code"])
+  })
+
+  test("moved out from under its form, it isn't", () => {
+    shadowCheckout()
+    const [f] = scanForms()
+    document.body.append(document.getElementById("widget")!)
+    expect(formFieldInPlace(f)).toBe(false)
   })
 })
