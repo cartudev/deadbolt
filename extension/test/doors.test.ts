@@ -443,3 +443,70 @@ describe("scanning before a menu opens", () => {
     }
   })
 })
+
+describe("a corner surface at rest", () => {
+  /** Opens the offer (`type`), sizes it, and lets it land. */
+  async function landed(type: "db:surface" | "db:signin-offer", token: string): Promise<HTMLElement> {
+    expect(await toContent({ type, token } as ToContent)).toBe(true)
+    expect(await toContent({ type: "db:resize-menu", token, height: 44, width: 200 })).toBe(true)
+    await Bun.sleep(300)
+    return menuHost()!
+  }
+
+  test("writes nothing and hit-tests itself every 250 ms, still asking for every frame; a page restyle is put back by the next one", async () => {
+    const host = await landed("db:surface", "save-1")
+    const top = host.style.top
+    // Counted, never kept, and given up past a few: a surface that writes
+    // every frame (happy-dom runs frames back to back) would otherwise pile
+    // up records without bound.
+    let writes = 0
+    const observer = new MutationObserver((records) => {
+      writes += records.length
+      if (writes > 10) observer.disconnect()
+    })
+    observer.observe(host, { attributes: true, attributeFilter: ["style"] })
+    const real = { raf: globalThis.requestAnimationFrame, hit: document.elementFromPoint }
+    let frames = 0
+    let hits = 0
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => (frames++, real.raf(cb))) as typeof requestAnimationFrame
+    document.elementFromPoint = (x, y) => (hits++, real.hit.call(document, x, y))
+    try {
+      await Bun.sleep(600)
+      // Its frame is asked for all along: it keeps its place ahead of the page's.
+      expect(frames).toBeGreaterThan(20)
+      // No style written, and at most three hit tests (one per 250 ms) of a few points each.
+      expect(writes).toBe(0)
+      expect(hits).toBeGreaterThan(0)
+      expect(hits).toBeLessThanOrEqual(3 * 5)
+      // The page moves it: put back by the next frame.
+      host.style.top = "300px"
+      await Bun.sleep(20)
+      expect(host.style.top).toBe(top)
+    } finally {
+      observer.disconnect()
+      globalThis.requestAnimationFrame = real.raf
+      document.elementFromPoint = real.hit
+    }
+  })
+
+  test("the sign-in offer: a frame the page asks for while it rests runs after Deadbolt's", async () => {
+    await landed("db:signin-offer", "signin-1")
+    const real = globalThis.requestAnimationFrame
+    const ran: string[] = []
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const who = cb.toString().includes("inFrame") ? "deadbolt" : "page"
+      return real((time) => (ran.push(who), cb(time)))
+    }) as typeof requestAnimationFrame
+    try {
+      // Deadbolt's next frame is already asked for; the page asks for one now (a late restyle).
+      await Bun.sleep(30)
+      ran.length = 0
+      requestAnimationFrame(() => {})
+      await Bun.sleep(60)
+      expect(ran.indexOf("deadbolt")).toBeGreaterThanOrEqual(0)
+      expect(ran.indexOf("deadbolt")).toBeLessThan(ran.indexOf("page"))
+    } finally {
+      globalThis.requestAnimationFrame = real
+    }
+  })
+})
