@@ -783,14 +783,19 @@ const emptyUntil = new WeakMap<Element, number>()
  */
 type Asked = "focus" | "click" | "again"
 
-async function maybeOpen(el: FormControl, how: Asked = "focus") {
+/**
+ * `scanned`: the caller just scanned the page (see refreshMenu), so the field
+ * isn't scanned again here.
+ */
+async function maybeOpen(el: FormControl, how: Asked = "focus", scanned = false) {
+  // Neither menu opens without these, so nothing is scanned for when they
+  // fail. While the tab learns its site, the user signs in by hand.
+  if (querying || dismissedFor === el || !recentGesture() || learning()) return
   // The form as it is now, not as the last scan (up to 750 ms ago) saw it:
   // a password box the page just showed, say. A menu opened on an older
   // scan would fill nothing ("The page changed") once the next one runs.
-  if (el instanceof HTMLInputElement && !querying && !(anchor === el && host)) state.rescan()
+  if (!scanned && el instanceof HTMLInputElement && !(anchor === el && host)) state.rescan()
   if (!(el instanceof HTMLInputElement) || !targetFor(el)) return maybeOpenForms(el, how)
-  // While the tab learns its site, the user signs in by hand.
-  if (querying || dismissedFor === el || !recentGesture() || learning()) return
   // The save offer stays until it's answered or its time runs out.
   if (host && mode === "save") return
   const explicit = how !== "focus"
@@ -1330,8 +1335,8 @@ function resumed(t: string): boolean {
 /** Stops waiting for this window's focus to resume the menu (see resumed). */
 let stopResume = () => {}
 
-/** Called after each page scan: offer the menu on an already-focused field. */
+/** Called after each page scan: offer the menu on an already-focused field (scanned just now, so not again). */
 export function refreshMenu(focused: HTMLInputElement) {
-  if (!host) void maybeOpen(focused, "focus")
+  if (!host) void maybeOpen(focused, "focus", true)
 }
 
